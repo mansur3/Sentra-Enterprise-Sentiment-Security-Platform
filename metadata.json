@@ -1,0 +1,6 @@
+{
+  "name": "Sentra Enterprise Sentiment & Security Platform",
+  "description": "Enterprise Sentiment Analytics Platform with multi-emotion NLP, aspect-based sentiment, RBAC/ABAC policy enforcement, AI guardrails, model governance, and immutable audit monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

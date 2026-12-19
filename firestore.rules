@@ -1,0 +1,239 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'mansurdewan26@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isMember(orgId) {
+      return isVerified() && exists(/databases/$(database)/documents/organizations/$(orgId)/members/$(request.auth.uid));
+    }
+    function isOrgOwner(orgId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/organizations/$(orgId)) &&
+        get(/databases/$(database)/documents/organizations/$(orgId)).data.ownerId == request.auth.uid;
+    }
+    function isValidRegion(region) {
+      return region in ['US', 'EU', 'APAC', 'GLOBAL'];
+    }
+    function isValidClassification(c) {
+      return c in ['public', 'internal', 'confidential', 'restricted'];
+    }
+    function isValidStringRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'region', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'region', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidStringRange(data.name, 2, 120) &&
+        isValidRegion(data.region) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['userId', 'orgId', 'roles', 'department', 'allowedRegions', 'clearanceLevel', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'orgId', 'roles', 'department', 'allowedRegions', 'clearanceLevel', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        isValidId(data.orgId) &&
+        data.roles is list && data.roles.size() >= 1 && data.roles.size() <= 10 && data.roles[0] is string &&
+        isValidStringRange(data.department, 2, 64) &&
+        data.allowedRegions is list && data.allowedRegions.size() >= 1 && data.allowedRegions.size() <= 5 && data.allowedRegions[0] is string &&
+        isValidClassification(data.clearanceLevel) &&
+        data.status in ['active', 'suspended'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDataset(data) {
+      return data.keys().hasAll(['ownerId', 'orgId', 'name', 'source', 'category', 'classification', 'department', 'region', 'recordCount', 'duplicatesRemoved', 'invalidRemoved', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'orgId', 'name', 'source', 'category', 'classification', 'department', 'region', 'recordCount', 'duplicatesRemoved', 'invalidRemoved', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.orgId) &&
+        isValidStringRange(data.name, 2, 140) &&
+        isValidStringRange(data.source, 2, 64) &&
+        isValidStringRange(data.category, 2, 64) &&
+        isValidClassification(data.classification) &&
+        isValidStringRange(data.department, 2, 64) &&
+        isValidRegion(data.region) &&
+        data.recordCount is int && data.recordCount >= 0 && data.recordCount <= 1000000 &&
+        data.duplicatesRemoved is int && data.duplicatesRemoved >= 0 &&
+        data.invalidRemoved is int && data.invalidRemoved >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrediction(data) {
+      return data.keys().hasAll(['ownerId', 'orgId', 'datasetId', 'textMasked', 'sentiment', 'confidence', 'primaryEmotion', 'modelVersion', 'injectionBlocked', 'piiMaskedCount', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'orgId', 'datasetId', 'textMasked', 'sentiment', 'confidence', 'primaryEmotion', 'modelVersion', 'injectionBlocked', 'piiMaskedCount', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.orgId) &&
+        isValidId(data.datasetId) &&
+        isValidStringRange(data.textMasked, 1, 2000) &&
+        data.sentiment in ['Positive', 'Negative', 'Neutral', 'Mixed'] &&
+        data.confidence is number && data.confidence >= 0 && data.confidence <= 1 &&
+        isValidStringRange(data.primaryEmotion, 2, 32) &&
+        isValidStringRange(data.modelVersion, 2, 64) &&
+        data.injectionBlocked is bool &&
+        data.piiMaskedCount is int && data.piiMaskedCount >= 0 && data.piiMaskedCount <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidApprovalRequest(data) {
+      return data.keys().hasAll(['requesterId', 'orgId', 'actionType', 'targetResource', 'justification', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['requesterId', 'orgId', 'actionType', 'targetResource', 'justification', 'status', 'approverId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.requesterId) &&
+        isValidId(data.orgId) &&
+        data.actionType in ['model_deploy_prod', 'model_delete', 'model_rollback', 'permission_grant'] &&
+        isValidStringRange(data.targetResource, 2, 160) &&
+        isValidStringRange(data.justification, 8, 500) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('approverId' in data) || isValidId(data.approverId)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'orgId', 'action', 'resource', 'decision', 'outcome', 'reason', 'createdAt']) &&
+        data.keys().hasOnly(['actorId', 'orgId', 'action', 'resource', 'decision', 'outcome', 'reason', 'createdAt']) &&
+        isValidId(data.actorId) &&
+        data.actorId == request.auth.uid &&
+        isValidId(data.orgId) &&
+        isValidStringRange(data.action, 2, 100) &&
+        isValidStringRange(data.resource, 2, 180) &&
+        data.decision in ['ALLOW', 'DENY'] &&
+        data.outcome in ['SUCCESS', 'FAILURE', 'BLOCKED'] &&
+        isValidStringRange(data.reason, 2, 300) &&
+        data.createdAt is timestamp;
+    }
+
+    // ---- Admins Collection (read-only from client) ----
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Organizations ----
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(orgId) && isVerified() && isValidOrganization(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(orgId) && isVerified() && isValidOrganization(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'region']);
+      allow delete: if isValidId(orgId) && isAdmin();
+
+      // ---- Master Gate: Organization Members (RBAC/ABAC) ----
+      match /members/{userId} {
+        allow get: if isValidId(orgId) && isValidId(userId) && isVerified() && (userId == request.auth.uid || isOrgOwner(orgId) || isAdmin());
+        allow list: if isVerified() && (isOrgOwner(orgId) || isAdmin() || resource.data.userId == request.auth.uid);
+        allow create: if isValidId(orgId) && isValidId(userId) && isVerified() && isValidMember(incoming()) &&
+          incoming().orgId == orgId &&
+          incoming().userId == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || isOrgOwner(orgId));
+        allow update: if isValidId(orgId) && isValidId(userId) && isVerified() && isValidMember(incoming()) &&
+          (isAdmin() || isOrgOwner(orgId)) &&
+          incoming().userId == existing().userId &&
+          incoming().orgId == existing().orgId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['roles', 'department', 'allowedRegions', 'clearanceLevel', 'status', 'updatedAt']);
+        allow delete: if isValidId(orgId) && isValidId(userId) && (isAdmin() || isOrgOwner(orgId));
+      }
+    }
+
+    // ---- Datasets ----
+    match /datasets/{datasetId} {
+      allow get: if isValidId(datasetId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin() || isMember(existing().orgId));
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(datasetId) && isVerified() && isValidDataset(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(datasetId) && isVerified() && isValidDataset(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().orgId == existing().orgId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'classification', 'recordCount', 'duplicatesRemoved', 'invalidRemoved', 'updatedAt']);
+      allow delete: if isValidId(datasetId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---- Predictions (PII-masked records) ----
+    match /predictions/{predictionId} {
+      allow get: if isValidId(predictionId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(predictionId) && isVerified() && isValidPrediction(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false; // Immutable ML prediction records
+      allow delete: if isValidId(predictionId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---- Two-Person Approval Requests ----
+    match /approval_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (existing().requesterId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.requesterId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) && isVerified() && isValidApprovalRequest(incoming()) &&
+        incoming().requesterId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('approverId' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerified() && isValidApprovalRequest(incoming()) &&
+        existing().status == 'pending' && // Terminal state locking
+        isAdmin() &&
+        incoming().requesterId != request.auth.uid && // Four-eyes separation of duties
+        incoming().requesterId == existing().requesterId &&
+        incoming().orgId == existing().orgId &&
+        incoming().actionType == existing().actionType &&
+        incoming().targetResource == existing().targetResource &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().approverId == request.auth.uid &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverId', 'updatedAt']);
+      allow delete: if false; // Immutable audit trail
+    }
+
+    // ---- Immutable Audit Logs ----
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isVerified() && (existing().actorId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.actorId == request.auth.uid || isAdmin());
+      allow create: if isValidId(logId) && isVerified() && isValidAuditLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false; // Strictly append-only
+    }
+  }
+}
